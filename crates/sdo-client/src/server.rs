@@ -22,7 +22,7 @@ pub struct Meta {
 pub struct SubArea {
     pub id: i32,
     pub name: String,
-    /// 非空时优先用它（形如 `host:port`），否则用 `meta` 里的 Lobby 入口。
+    /// 旧版直连入口（形如 `host:port`），仅在 `meta` 缺 Lobby 入口时兜底。
     pub domain: String,
     pub meta: Option<Meta>,
 }
@@ -50,21 +50,21 @@ impl SubArea {
         v
     }
 
-    /// 区服入口 host/port：`domain` 非空优先（按最后一个 `:` 切），否则 `LobbyHost` + `LobbyPort01/54994`。
+    /// 区服入口 host/port：优先 `LobbyHost` + `LobbyPort01/54994`。
     pub fn lobby_endpoint(&self) -> Option<(String, String)> {
         let m = self.meta.as_ref()?;
+        if !m.lobby_host.trim().is_empty() {
+            let port = if m.lobby_port.trim().is_empty() {
+                DEFAULT_LOBBY_PORT
+            } else {
+                m.lobby_port.trim()
+            };
+            return Some(split_host_port(&m.lobby_host, port));
+        }
         if !self.domain.trim().is_empty() {
             return Some(split_host_port(&self.domain, DEFAULT_LOBBY_PORT));
         }
-        if m.lobby_host.trim().is_empty() {
-            return None;
-        }
-        let port = if m.lobby_port.trim().is_empty() {
-            DEFAULT_LOBBY_PORT
-        } else {
-            m.lobby_port.trim()
-        };
-        Some(split_host_port(&m.lobby_host, port))
+        None
     }
 
     /// 选区菜单的一行：用户只需要认名字，其余元数据（lobby/GM/domain/open）不展示。
@@ -183,14 +183,26 @@ mod tests {
             a7.lobby_endpoint().unwrap(),
             ("ffxivlobby07.ff14.sdo.com".into(), "54994".into())
         );
-        // domain 非空的子区优先 domain
+        // 即使 domain 非空，也用 meta 里的 Lobby 入口（与官方启动器一致）
         let a6 = t.find(6).unwrap();
         assert_eq!(
             a6.lobby_endpoint().unwrap(),
-            ("211.27.89.22".into(), "35560".into())
+            ("ffxivlobby05.ff14.sdo.com".into(), "54994".into())
         );
         // 菜单只给 id + 名字，不带 lobby/GM/domain 等元数据
         assert_eq!(a6.menu_line(), "  [6] 莫古力");
+    }
+
+    #[test]
+    fn domain_only_falls_back_when_lobby_host_missing() {
+        let text = r#"{"data":{"areaInfos":[{"subArea":[
+{"id":"1","name":"x","domain":"211.17.89.22:35560","meta":"{\"Dev.GMServerHost\":\"g\",\"Dev.SaveDataBankHost\":\"s\",\"resetConfig\":\"0\"}"}
+]}]}}"#;
+        let t = parse_server_json(text).unwrap();
+        assert_eq!(
+            t.find(1).unwrap().lobby_endpoint().unwrap(),
+            ("211.17.89.22".into(), "35560".into())
+        );
     }
 
     #[test]
